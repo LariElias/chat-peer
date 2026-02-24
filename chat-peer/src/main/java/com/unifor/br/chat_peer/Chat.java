@@ -115,17 +115,26 @@ public class Chat {
 
     private void sendLocalMessage(String text) {
         String id = UUID.randomUUID().toString();
-        seenMessageIds.add(id);
-        String entry = formatHistoryEntry(userName, text);
-        history.add(entry);
-        System.out.println(entry);
-        broadcast(ChatProtocol.message(id, userName, text), null);
+        sendChatBroadcast(id, text);
     }
 
-    private void broadcast(String payload, PeerSession except) {
+    private void sendChatBroadcast(String messageId, String userText) {
+        if (sessions.isEmpty()) {
+            System.out.println("Nenhum peer conectado. Mensagem nao foi enviada.");
+            return;
+        }
+        String protocolMessage = ChatProtocol.buildChat(messageId, userName, userText);
+        seenMessageIds.add(messageId);
+        String entry = formatHistoryEntry(userName, userText);
+        history.add(entry);
+        System.out.println(entry);
+        broadcastRaw(protocolMessage, null);
+    }
+
+    private void broadcastRaw(String rawMessage, PeerSession except) {
         for (PeerSession session : sessions) {
             if (session != except && session.isActive()) {
-                session.send(payload);
+                session.send(rawMessage);
             }
         }
     }
@@ -213,9 +222,11 @@ public class Chat {
                 handleHello(source, message);
                 break;
             case MSG:
+            case CHAT:
                 handleIncomingMessage(source, message, rawLine);
                 break;
             case PEERS:
+            case PEER_LIST:
                 handlePeerList(message);
                 break;
             case BYE:
@@ -230,7 +241,7 @@ public class Chat {
         if (message.parts().length < 3) {
             return;
         }
-        String remoteName = ChatProtocol.decode(message.parts()[1]);
+        String remoteName = message.parts()[1];
         int remotePort;
         try {
             remotePort = Integer.parseInt(message.parts()[2]);
@@ -245,16 +256,28 @@ public class Chat {
         }
         String key = endpointKey(host, remotePort);
         if (!connectedEndpoints.add(key)) {
-            session.close();
-            return;
+            // Keep the current session if it is already registered with the same endpoint.
+            if (!key.equals(session.getEndpointKey())) {
+                session.close();
+                return;
+            }
+        } else {
+            String previousKey = session.getEndpointKey();
+            if (previousKey != null && !previousKey.equals(key)) {
+                connectedEndpoints.remove(previousKey);
+            }
+            session.setEndpointKey(key);
         }
-        session.setEndpointKey(key);
         knownPeers.add(new PeerEndpoint(host, remotePort));
         System.out.println("Peer conectado: " + remoteName + " (" + host + ":" + remotePort + ")");
         sendPeerList(session);
     }
 
     private void handleIncomingMessage(PeerSession source, ChatProtocol.ParsedMessage message, String rawLine) {
+        if (message.type() == ChatProtocol.MessageType.CHAT) {
+            handleLegacyIncomingMessage(source, message, rawLine);
+            return;
+        }
         if (message.parts().length < 4) {
             return;
         }
@@ -262,23 +285,39 @@ public class Chat {
         if (!seenMessageIds.add(id)) {
             return;
         }
-        String sender = ChatProtocol.decode(message.parts()[2]);
-        String text = ChatProtocol.decode(message.parts()[3]);
+        String sender = message.parts()[2];
+        String text = message.parts()[3];
         String entry = formatHistoryEntry(sender, text);
         history.add(entry);
         System.out.println(entry);
-        broadcast(rawLine, source);
+        broadcastRaw(rawLine, source);
+    }
+
+    private void handleLegacyIncomingMessage(PeerSession source, ChatProtocol.ParsedMessage message, String rawLine) {
+        if (message.parts().length < 3) {
+            return;
+        }
+        String id = "legacy-" + Integer.toHexString(rawLine.hashCode());
+        if (!seenMessageIds.add(id)) {
+            return;
+        }
+        String sender = message.parts()[1];
+        String text = message.parts()[2];
+        String entry = formatHistoryEntry(sender, text);
+        history.add(entry);
+        System.out.println(entry);
+        broadcastRaw(rawLine, source);
     }
 
     private void handlePeerList(ChatProtocol.ParsedMessage message) {
         if (message.parts().length < 2) {
             return;
         }
-        String decoded = ChatProtocol.decode(message.parts()[1]);
-        if (decoded.isBlank()) {
+        String peersRaw = message.parts()[1];
+        if (peersRaw.isBlank()) {
             return;
         }
-        String[] peers = decoded.split(",");
+        String[] peers = peersRaw.split(",");
         for (String peer : peers) {
             String value = peer.trim();
             if (value.isEmpty()) {

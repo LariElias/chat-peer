@@ -1,7 +1,5 @@
 package com.unifor.br.chat_peer;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.Set;
 
 public final class ChatProtocol {
@@ -9,7 +7,9 @@ public final class ChatProtocol {
     public enum MessageType {
         HELLO,
         MSG,
+        CHAT,
         PEERS,
+        PEER_LIST,
         BYE,
         UNKNOWN
     }
@@ -28,21 +28,31 @@ public final class ChatProtocol {
         if (parts.length == 0) {
             return null;
         }
-        MessageType type;
-        try {
-            type = MessageType.valueOf(parts[0]);
-        } catch (IllegalArgumentException ex) {
-            type = MessageType.UNKNOWN;
-        }
+        MessageType type = parseType(parts[0]);
         return new ParsedMessage(type, parts);
     }
 
-    public static String hello(String userName, int listenPort) {
-        return "HELLO|" + encode(userName) + "|" + listenPort;
+    private static MessageType parseType(String rawType) {
+        if (rawType == null) {
+            return MessageType.UNKNOWN;
+        }
+        return switch (rawType) {
+            case "HELLO" -> MessageType.HELLO;
+            case "MSG" -> MessageType.MSG;
+            case "CHAT" -> MessageType.CHAT;
+            case "PEERS" -> MessageType.PEERS;
+            case "PEER_LIST" -> MessageType.PEER_LIST;
+            case "BYE" -> MessageType.BYE;
+            default -> MessageType.UNKNOWN;
+        };
     }
 
-    public static String message(String messageId, String sender, String text) {
-        return "MSG|" + messageId + "|" + encode(sender) + "|" + encode(text);
+    public static String hello(String userName, int listenPort) {
+        return "HELLO|" + userName + "|" + listenPort;
+    }
+
+    public static String buildChat(String messageId, String sender, String text) {
+        return "MSG|" + messageId + "|" + sender + "|" + text;
     }
 
     public static String peers(Set<PeerEndpoint> knownPeers) {
@@ -53,18 +63,10 @@ public final class ChatProtocol {
             }
             peers.append(peer.host()).append(":").append(peer.port());
         }
-        return "PEERS|" + encode(peers.toString());
+        return "PEERS|" + peers;
     }
 
     public static String bye(String userName) {
-        return "BYE|" + encode(userName);
-    }
-
-    public static String encode(String value) {
-        return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
-    }
-
-    public static String decode(String value) {
-        return new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
+        return "BYE|" + userName;
     }
 }

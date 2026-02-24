@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
@@ -29,8 +30,8 @@ public final class PeerSession {
         this.socket = socket;
         this.listener = listener;
         this.canRun = canRun;
-        this.in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-        this.out = new PrintWriter(socket.getOutputStream(), true);
+        this.in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+        this.out = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8);
     }
 
     public void start() {
@@ -79,7 +80,11 @@ public final class PeerSession {
         try {
             String line;
             while (active.get() && canRun.getAsBoolean() && (line = in.readLine()) != null) {
-                listener.onMessage(this, line);
+                try {
+                    listener.onMessage(this, line);
+                } catch (RuntimeException ex) {
+                    System.out.println("Mensagem invalida recebida de " + getRemoteAddress() + ": " + ex.getMessage());
+                }
             }
         } catch (IOException e) {
             if (canRun.getAsBoolean()) {
